@@ -26,7 +26,7 @@
         fields: [{ id: uid('f'), name: 'E-mail', key: 'email', type: 'text' }, { id: uid('f'), name: 'Cidade', key: 'cidade', type: 'text' }],
         sequences: [], segments: [], canned: [{ id: uid('c'), short: 'pix', text: 'Segue a chave PIX: (coloque sua chave aqui)' }],
         team: [{ id: uid('m'), name: 'Caio', email: '', role: 'admin' }],
-        broadcasts: [], growth: [], folders: [],
+        broadcasts: [], growth: [], folders: [], iceBreakers: [],
         settings: { botName: 'Zambonini Flow', evoUrl: '', evoKey: '', evoInstance: '', anthropicKey: '', aiModel: 'claude-sonnet-5-5', pauseMinutes: 30, allToInbox: true, notifyWebhook: '', adminPhone: '', buttonsStyle: 'numbers', igToken: '', igUserId: '', igVerifyToken: 'zflow' + Math.random().toString(36).slice(2, 8), igAppSecret: '', igApiVersion: 'v25.0' }
       },
       runtime: { contacts: {}, jobs: [], events: [], log: [] }
@@ -84,7 +84,7 @@
       case 'tag': { const g = state.config.tags.find(x => x.id === r.tag || x.name === r.tag); const has = !!g && (c.tags || []).includes(g.id); return r.op === 'not' ? !has : has; }
       case 'field': case 'sys': {
         let v = fv;
-        if (r.kind === 'sys') v = r.key === 'name' ? c.name : r.key === 'phone' ? c.phone : r.key === 'channel' ? c.channel : r.key === 'last_input' ? c.lastInput : r.key === 'created_days' ? Math.floor((now() - c.createdAt) / 864e5) : r.key === 'seen_days' ? Math.floor((now() - (c.lastSeen || c.createdAt)) / 864e5) : r.key === 'status' ? c.status : r.key === 'conv' ? (c.conv && c.conv.status) || 'none' : undefined;
+        if (r.kind === 'sys') v = r.key === 'name' ? c.name : r.key === 'phone' ? c.phone : r.key === 'channel' ? c.channel : r.key === 'last_input' ? c.lastInput : r.key === 'created_days' ? Math.floor((now() - c.createdAt) / 864e5) : r.key === 'seen_days' ? Math.floor((now() - (c.lastSeen || c.createdAt)) / 864e5) : r.key === 'status' ? c.status : r.key === 'conv' ? (c.conv && c.conv.status) || 'none' : r.key === 'ig_follows' ? (c.igFollows ? 'sim' : 'nao') : r.key === 'username' ? c.username : undefined;
         const a = norm(v), b = norm(r.value);
         switch (r.op) {
           case 'eq': return a === b; case 'neq': return a !== b;
@@ -134,21 +134,32 @@
   function buttonsText(btns, style) {
     if (!btns || !btns.length) return '';
     const nums = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
-    return '\n\n' + btns.map((b, i) => b.type === 'url' ? `🔗 ${b.title}: ${b.url}` : `${style === 'bullets' ? '▪️' : nums[i] || (i + 1) + '.'} ${b.title}`).join('\n');
+    let k = 0;
+    return '\n\n' + btns.map((b, i) => b.type === 'url' ? `🔗 ${b.title}: ${b.url}` : b.type === 'call' ? `📞 ${b.title}: ${b.phone || ''}` : `${style === 'bullets' ? '▪️' : nums[k] || (k + 1) + '.'} ${(k++, b.title)}`).join('\n');
   }
 
   async function runMessage(state, c, a, node, adapter, depth, fromIdx = 0) {
     const items = node.data.items || [];
     for (let i = fromIdx; i < items.length; i++) {
       const it = items[i];
-      if (it.t === 'delay') { await (adapter && adapter.sleep ? adapter.sleep(Math.min(it.sec || 1, 20) * 1000) : null); continue; }
+      if (it.t === 'delay') { const ms = Math.min(it.sec || 1, 20) * 1000; if (adapter && adapter.typing && c.channel !== 'teste') { try { await adapter.typing(c, ms); } catch (e) { } } await (adapter && adapter.sleep ? adapter.sleep(ms) : null); continue; }
+      if (it.t === 'card') {
+        const cards = (it.cards || []).slice(0, 10).map(cd => ({ id: cd.id, image: render(cd.image || '', c, state), title: render(cd.title || '', c, state), subtitle: render(cd.subtitle || '', c, state), url: cd.url ? render(cd.url, c, state) : '', buttons: (cd.buttons || []).slice(0, 3).map(b => ({ id: b.id, title: b.title, type: b.type || 'flow', url: b.url ? render(b.url, c, state) : '', phone: b.phone || '' })) }));
+        const flowBtns = []; cards.forEach(cd => cd.buttons.forEach(b => { if (b.type === 'flow') flowBtns.push(b); }));
+        let k = 0; const nums = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
+        cards.forEach(cd => cd.buttons.forEach(b => { if (b.type === 'flow') b.n = ++k; }));
+        const summary = cards.map(cd => [cd.title && '*' + cd.title + '*', cd.subtitle, cd.url && '🔗 ' + cd.url].concat(cd.buttons.map(b => b.type === 'url' ? `🔗 ${b.title}: ${b.url}` : b.type === 'call' ? `📞 ${b.title}: ${b.phone}` : `${nums[b.n - 1] || b.n + '.'} ${b.title}`)).filter(Boolean).join('\n')).join('\n\n');
+        await deliver(state, c, { cards, text: summary, plain: cards.map(cd => cd.title).join(' · '), buttons: flowBtns.map(b => ({ id: b.id, title: b.title, type: 'flow' })) }, adapter);
+        if (flowBtns.length) { c.pending = { autId: a.id, nodeId: node.id, type: 'buttons', itemIdx: i, buttons: flowBtns.map(b => ({ id: b.id, title: b.title })), at: now() }; return 'wait'; }
+        continue;
+      }
       if (it.t === 'text') {
-        const flowBtns = (it.buttons || []).filter(b => b.type !== 'url');
+        const flowBtns = (it.buttons || []).filter(b => !b.type || b.type === 'flow');
         const all = it.buttons || [];
         const body = render(it.text, c, state);
         const ig = c.channel === 'instagram';
-        const urlTxt = all.filter(b => b.type === 'url').map(b => `\n🔗 ${b.title}: ${b.url}`).join('');
-        await deliver(state, c, { text: ig ? body + urlTxt : body + buttonsText(all, state.config.settings.buttonsStyle), plain: body, buttons: all.map(b => ({ title: b.title, type: b.type || 'flow', url: b.url })) }, adapter);
+        const urlTxt = all.filter(b => b.type === 'url' || b.type === 'call').map(b => b.type === 'call' ? `\n📞 ${b.title}: ${b.phone || ''}` : `\n🔗 ${b.title}: ${b.url}`).join('');
+        await deliver(state, c, { text: ig ? body + urlTxt : body + buttonsText(all, state.config.settings.buttonsStyle), plain: body, buttons: all.map(b => ({ id: b.id, title: b.title, type: b.type || 'flow', url: b.url, phone: b.phone })) }, adapter);
         if (flowBtns.length) {
           c.pending = { autId: a.id, nodeId: node.id, type: 'buttons', itemIdx: i, buttons: flowBtns.map(b => ({ id: b.id, title: b.title })), at: now() };
           return 'wait';
@@ -158,7 +169,7 @@
       if (it.t === 'input') {
         const qr = it.quick || [];
         const body = render(it.text, c, state);
-        await deliver(state, c, { text: c.channel === 'instagram' ? body : body + buttonsText(qr, state.config.settings.buttonsStyle), plain: body, buttons: qr.map(q => ({ title: q.title, type: 'flow' })) }, adapter);
+        await deliver(state, c, { text: c.channel === 'instagram' ? body : body + buttonsText(qr, state.config.settings.buttonsStyle), plain: body, buttons: qr.map(q => ({ id: q.id, title: q.title, type: 'flow' })) }, adapter);
         c.pending = { autId: a.id, nodeId: node.id, type: 'input', itemIdx: i, format: it.format || 'any', fieldKey: it.fieldKey, retry: it.retry, quick: qr.map(q => ({ id: q.id, title: q.title })), tries: 0, at: now() };
         return 'wait';
       }
@@ -169,7 +180,7 @@
     // quick replies do bloco
     const quick = node.data.quick || [];
     if (quick.length) {
-      await deliver(state, c, { text: c.channel === 'instagram' ? 'Escolha uma opção:' : buttonsText(quick, state.config.settings.buttonsStyle).trim(), plain: 'Escolha uma opção:', buttons: quick.map(q => ({ title: q.title, type: 'flow' })) }, adapter);
+      await deliver(state, c, { text: c.channel === 'instagram' ? 'Escolha uma opção:' : buttonsText(quick, state.config.settings.buttonsStyle).trim(), plain: 'Escolha uma opção:', buttons: quick.map(q => ({ id: q.id, title: q.title, type: 'flow' })) }, adapter);
       c.pending = { autId: a.id, nodeId: node.id, type: 'buttons', itemIdx: items.length, buttons: quick.map(q => ({ id: q.id, title: q.title })), at: now() };
       return 'wait';
     }
@@ -233,6 +244,7 @@
         return;
       }
       case 'condition': {
+        if (c.channel === 'instagram' && adapter && adapter.igFollows && JSON.stringify(node.data.rules || []).includes('ig_follows')) { try { c.igFollows = await adapter.igFollows(c); } catch (e) { log(state, 'Erro ao checar se segue: ' + e.message); } }
         const ok = matchFilter(state, c, node.data);
         stat(a, node.id, ok ? 'yes' : 'no');
         return goNext(state, c, a, node, ok ? 'yes' : 'no', adapter, depth);
@@ -279,6 +291,7 @@
     }
   }
   function matchButton(btns, text) {
+    const pm = String(text || '').match(/^zf:b:(.+)$/); if (pm) return btns.find(b => b.id === pm[1]) || null;
     const t = norm(text); const n = parseInt(t, 10);
     if (!isNaN(n) && String(n) === t.replace(/\D/g, '') && btns[n - 1]) return btns[n - 1];
     return btns.find(b => norm(b.title) === t) || btns.find(b => t.length > 2 && norm(b.title).includes(t)) || null;
@@ -336,10 +349,10 @@
       const a = findAut(state, p.autId); const node = a && a.nodes[p.nodeId];
       if (node) {
         if (p.type === 'buttons') {
-          const b = matchButton(p.buttons, text);
+          const b = matchButton(p.buttons, op.payload || text);
           if (b) { c.pending = null; c.lastInput = text; stat(a, node.id, b.id); await goNext(state, c, a, node, b.id, adapter, 0); return c; }
         } else if (p.type === 'input') {
-          const qb = (p.quick || []).length ? matchButton(p.quick, text) : null;
+          const qb = (p.quick || []).length ? matchButton(p.quick, op.payload || text) : null;
           if (qb) { c.pending = null; c.lastInput = qb.title; if (p.fieldKey) await setField(state, c, p.fieldKey, qb.title, adapter); stat(a, node.id, qb.id); if (node.next && node.next[qb.id]) { await goNext(state, c, a, node, qb.id, adapter, 0); return c; } }
           else {
             const v = validate(p.format, text);
@@ -366,6 +379,19 @@
       const g = state.config.growth.find(x => norm(x.ref) === norm(refm[1]));
       if (g) { g.clicks = (g.clicks || 0) + 1; c.refs = (c.refs || []).concat(g.ref); if (g.tag) await addTag(state, c, g.tag, adapter); if (g.autId) { await startAutomation(state, c, g.autId, adapter, { force: true }); return c; } }
       const ra = state.config.automations.find(a => (a.status === 'live' || c.channel === 'teste') && (a.triggers || []).some(t => t.type === 'ref' && norm(t.ref) === norm(refm[1])));
+      if (ra) { await startAutomation(state, c, ra.id, adapter); return c; }
+    }
+    // 2b) iniciador de conversa (ice breaker) / anúncio / story
+    const ib = String(op.payload || text).match(/^zf:ib:(.+)$/);
+    if (ib) { const it = (state.config.iceBreakers || []).find(x => x.id === ib[1]); if (it && it.autId) { c.lastInput = it.question; await startAutomation(state, c, it.autId, adapter, { force: true }); return c; } }
+    if (op.adId || op.ref) {
+      const ra = state.config.automations.find(a => a.status === 'live' && (a.triggers || []).some(t => (t.type === 'ig_ad' && (!t.adId || String(t.adId).trim() === String(op.adId || ''))) || (t.type === 'ref' && op.ref && norm(t.ref) === norm(op.ref))));
+      if (ra) { if (op.adId) c.fields = Object.assign(c.fields || {}, { anuncio: String(op.adId) }); await startAutomation(state, c, ra.id, adapter); return c; }
+    }
+    if (op.storyMention || op.storyReply) {
+      const type = op.storyMention ? 'ig_story_mention' : 'ig_story_reply';
+      const plain = String(text).replace(/^\[.*?\]\s*/, '');
+      const ra = state.config.automations.find(a => a.status === 'live' && (a.triggers || []).some(t => t.type === type && (!(t.words || []).length || keywordMatch({ mode: t.mode || 'contains', words: t.words }, plain))));
       if (ra) { await startAutomation(state, c, ra.id, adapter); return c; }
     }
     // 3) novo contato -> boas-vindas

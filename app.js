@@ -124,7 +124,7 @@ document.addEventListener('mousedown', e => {
 
 /* ---------- componente: regras (filtros/condições) ---------- */
 const OPS_TXT = [['eq', 'é igual a'], ['neq', 'é diferente de'], ['contains', 'contém'], ['ncontains', 'não contém'], ['starts', 'começa com'], ['gt', 'maior que'], ['lt', 'menor que'], ['set', 'está preenchido'], ['unset', 'está vazio']];
-const SYS = [['name', 'Nome'], ['phone', 'Telefone'], ['last_input', 'Última resposta'], ['created_days', 'Dias desde inscrição'], ['seen_days', 'Dias sem interação'], ['status', 'Status (subscribed/unsubscribed)'], ['conv', 'Conversa (open/closed/none)'], ['channel', 'Canal']];
+const SYS = [['name', 'Nome'], ['phone', 'Telefone'], ['last_input', 'Última resposta'], ['created_days', 'Dias desde inscrição'], ['seen_days', 'Dias sem interação'], ['status', 'Status (subscribed/unsubscribed)'], ['conv', 'Conversa (open/closed/none)'], ['channel', 'Canal'], ['ig_follows', 'Segue o Instagram (sim/nao)'], ['username', '@ do Instagram']];
 function mountRules(el, f, onChange) {
   f.rules = f.rules || []; f.match = f.match || 'all';
   const draw = () => {
@@ -394,7 +394,10 @@ function msgsHTML(ms, clickable) {
     const media = m.media ? (m.mediaType === 'image' ? `<img src="${esc(m.media)}">` : m.mediaType === 'video' ? `<video src="${esc(m.media)}" controls></video>` : m.mediaType === 'audio' ? `<audio src="${esc(m.media)}" controls style="width:220px"></audio>` : `<a href="${esc(m.media)}" target="_blank">📄 ${esc(m.fileName || 'arquivo')}</a>`) : '';
     let text = m.text || '';
     let btns = '';
-    if (clickable && m.buttons && m.buttons.length) { text = m.plain != null ? m.plain : text; btns = m.buttons.map(b => b.type === 'url' ? `<a class="bt" href="${esc(b.url)}" target="_blank">🔗 ${esc(b.title)}</a>` : `<span class="bt" data-reply="${esc(b.title)}">${esc(b.title)}</span>`).join(''); }
+    if (clickable && m.buttons && m.buttons.length) { text = m.plain != null ? m.plain : text; btns = m.buttons.map(b => b.type === 'url' ? `<a class="bt" href="${esc(b.url)}" target="_blank">🔗 ${esc(b.title)}</a>` : b.type === 'call' ? `<span class="bt">📞 ${esc(b.title)}</span>` : `<span class="bt" data-reply="${b.id ? 'zf:b:' + esc(b.id) : esc(b.title)}">${esc(b.title)}</span>`).join(''); }
+    if (m.cards && m.cards.length) {
+      return `<div class="bub ${m.dir}" style="max-width:96%;background:transparent;box-shadow:none;padding:0"><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:4px">${m.cards.map(cd => `<div style="min-width:180px;max-width:200px;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;color:#111">${cd.image ? `<img src="${esc(cd.image)}" style="width:100%;height:120px;object-fit:cover;display:block">` : ''}<div style="padding:8px"><b>${esc(cd.title || '')}</b><div class="sm mute">${esc(cd.subtitle || '')}</div></div>${(cd.buttons || []).map(b => b.type === 'url' ? `<a class="bt" style="display:block;border-top:1px solid var(--line);border-radius:0;margin:0;text-align:center" href="${esc(b.url)}" target="_blank">🔗 ${esc(b.title)}</a>` : b.type === 'call' ? `<span class="bt" style="display:block;border-top:1px solid var(--line);border-radius:0;margin:0;text-align:center">📞 ${esc(b.title)}</span>` : `<span class="bt" style="display:block;border-top:1px solid var(--line);border-radius:0;margin:0;text-align:center" ${clickable ? `data-reply="zf:b:${esc(b.id)}"` : ''}>${esc(b.title)}</span>`).join('')}</div>`).join('')}</div><div class="meta">${esc(m.by || '')} · ${new Date(m.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${m.error ? ' ⚠️ ' + esc(m.error) : ''}</div></div>`;
+    }
     return `<div class="bub ${m.dir}">${media}${esc(text)}${btns}<div class="meta">${m.dir === 'note' ? '📝 ' + esc(m.by || '') + ' · ' : m.dir === 'out' ? esc(m.by || '') + ' · ' : ''}${new Date(m.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${m.error ? ' ⚠️ ' + esc(m.error) : ''}</div></div>`;
   }).join('');
 }
@@ -432,7 +435,7 @@ Pages.instagram = {
 
 /* ---------- Automações (lista) ---------- */
 const AF = { folder: '' };
-const TRIG_TXT = t => t.type === 'keyword' ? `🔑 ${(t.words || []).join(', ') || '(sem palavras)'}` : t.type === 'new_contact' ? '👋 Novo contato' : t.type === 'ref' ? `🔗 ref:${t.ref || ''}` : t.type === 'tag_added' ? `🏷️ Tag ${tagName(t.value)}` : t.type === 'field_changed' ? `✏️ Campo ${t.value || ''}` : t.type === 'ig_comment' ? `📸 Comentário no Instagram${(t.words || []).length ? ': ' + t.words.join(', ') : ''}${t.mediaId ? ' (post ' + t.mediaId + ')' : ''}` : '⚙️ ' + t.type;
+const TRIG_TXT = t => t.type === 'keyword' ? `🔑 ${(t.words || []).join(', ') || '(sem palavras)'}` : t.type === 'new_contact' ? '👋 Novo contato' : t.type === 'ref' ? `🔗 ref:${t.ref || ''}` : t.type === 'tag_added' ? `🏷️ Tag ${tagName(t.value)}` : t.type === 'field_changed' ? `✏️ Campo ${t.value || ''}` : t.type === 'ig_story_reply' ? `💬 Resposta ao story${(t.words || []).length ? ': ' + t.words.join(', ') : ''}` : t.type === 'ig_story_mention' ? '🙌 Menção no story' : t.type === 'ig_ad' ? `📣 Anúncio${t.adId ? ' ' + t.adId : ''}` : t.type === 'ig_comment' ? `📸 Comentário no Instagram${(t.words || []).length ? ': ' + t.words.join(', ') : ''}${t.mediaId ? ' (post ' + t.mediaId + ')' : ''}` : '⚙️ ' + t.type;
 Pages.automations = {
   render(el) {
     const folders = S.config.folders || (S.config.folders = []);
@@ -498,6 +501,45 @@ const Templates = {
       return mkAut('Comentário → DM', [{ id: uid('t'), type: 'ig_comment', mode: 'contains', words: ['eu quero', 'quero', 'link'], publicReplies: 'Te chamei no direct! 📩\nJá te mandei no direct 😉' }], [m, r, ac]);
     }
   },
+  gallery: {
+    icon: '🃏', name: 'Galeria de produtos (cards)', desc: 'Carrossel com foto, preço e botões', make() {
+      const mk = (title, sub) => ({ id: uid('c'), image: '', title, subtitle: sub, url: '', buttons: [{ id: uid('b'), title: 'Quero esse', type: 'flow' }, { id: uid('b'), title: 'Ver mais fotos', type: 'url', url: 'https://' }] });
+      const cards = [mk('Apple Watch Series', 'Lacrado, 1 ano de garantia'), mk('Apple Watch Ultra', 'Lacrado, 1 ano de garantia'), mk('Garmin', 'Forerunner, Fenix, Venu')];
+      const m = N('message', 400, 160, { items: [txt('Oi {{first_name}}! Olha os mais vendidos 👇'), { id: uid('i'), t: 'card', cards }] });
+      const r = N('action', 820, 160, { actions: [{ t: 'set_field', field: 'interesse', value: '{{last_input}}' }, { t: 'conv_open' }, { t: 'notify', text: '{{name}} quer: {{last_input}}' }] });
+      const rm = N('message', 1180, 160, { items: [txt('Ótima escolha! Já te passo o valor certinho 🙌')] });
+      cards.forEach(cd => m.next[cd.buttons[0].id] = r.id); r.next.next = rm.id;
+      if (!S.config.fields.find(f => f.key === 'interesse')) S.config.fields.push({ id: uid('f'), name: 'Interesse', key: 'interesse', type: 'text' });
+      return mkAut('Galeria de produtos', [{ id: uid('t'), type: 'keyword', mode: 'contains', words: ['catalogo', 'modelos', 'produtos'] }], [m, r, rm]);
+    }
+  },
+  storyreply: {
+    icon: '💬', name: 'Resposta ao story → DM', desc: 'Quem responder seu story recebe a oferta', make() {
+      const b1 = btn('Quero saber o preço');
+      const m = N('message', 400, 160, { items: [{ id: uid('i'), t: 'delay', sec: 2 }, txt('Oi {{first_name}}! Vi que você respondeu meu story 😍 Quer que eu te mande os valores?', [b1])] });
+      const r = N('action', 780, 160, { actions: [{ t: 'add_tag', tag: 'lead' }, { t: 'conv_open' }, { t: 'notify', text: '{{name}} respondeu o story' }] });
+      m.next[b1.id] = r.id;
+      return mkAut('Resposta ao story', [{ id: uid('t'), type: 'ig_story_reply', words: [] }], [m, r]);
+    }
+  },
+  storymention: {
+    icon: '🙌', name: 'Agradecer menção no story', desc: 'Quem marcar sua loja no story recebe agradecimento', make() {
+      const m = N('message', 400, 160, { items: [txt('Muito obrigado por marcar a gente, {{first_name}}! 🥰 Como presente, use o cupom VOLTEI no próximo pedido.')] });
+      const ac = N('action', 780, 160, { actions: [{ t: 'add_tag', tag: 'divulgou' }] });
+      m.next.next = ac.id;
+      return mkAut('Menção no story', [{ id: uid('t'), type: 'ig_story_mention' }], [m, ac]);
+    }
+  },
+  followgate: {
+    icon: '➕', name: 'Pedir pra seguir antes do link', desc: 'Só manda o link se a pessoa seguir o perfil', make() {
+      const b1 = btn('Já sigo! Manda o link');
+      const c = N('condition', 400, 180, { match: 'all', rules: [{ kind: 'sys', key: 'ig_follows', op: 'eq', value: 'sim' }] });
+      const ok = N('message', 760, 80, { items: [txt('Aqui está seu link 👇', [{ id: uid('b'), title: 'Abrir', type: 'url', url: 'https://' }])] });
+      const no = N('message', 760, 300, { items: [txt('Pra liberar o link, segue a @zambonini.imports e toca no botão abaixo 😉', [b1])] });
+      c.next.yes = ok.id; c.next.no = no.id; no.next[b1.id] = c.id;
+      return mkAut('Seguir pra receber link', [{ id: uid('t'), type: 'ig_comment', mode: 'contains', words: ['link', 'quero'], publicReplies: 'Te chamei no direct! 📩' }], [c, ok, no]);
+    }
+  },
   ai: {
     icon: '🤖', name: 'Atendente com IA', desc: 'Claude responde perguntas livres (resposta padrão)', make() {
       const ai = N('ai', 400, 180, { system: 'Você é o atendente da Zambonini Imports (smartwatches, Ribeirão Preto). Responda curto, simpático, em português. Se o cliente quiser comprar, peça o modelo e diga que o Caio vai passar o valor.', prompt: 'Responda a última mensagem do cliente: {{last_input}}', sendReply: true });
@@ -537,6 +579,9 @@ Pages.basics = {
         <div class="card"><h2>💭 Resposta padrão</h2><div class="sm mute">Quando o bot não entende a mensagem (nenhuma palavra-chave).</div><select class="i" style="margin-top:8px" id="bd">${autOpts(b.defaultReply)}</select>
           <select class="i" style="margin-top:6px" id="bf">${opt('always', 'Sempre que não entender', b.defaultReplyFreq)}${opt('once_day', 'No máximo 1x por dia por contato', b.defaultReplyFreq)}</select>${b.defaultReply ? `<a href="#/flow/${b.defaultReply}" class="sm">Editar fluxo →</a>` : ''}</div>
       </div>
+      <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">📸 Instagram — Iniciadores de conversa</h2><button class="btn right" id="ibadd">+ Pergunta</button><button class="btn p" id="ibsave">Salvar no Instagram</button></div>
+      <p class="sm mute">Até 4 perguntas que aparecem como botões quando alguém abre o seu direct pela primeira vez. Cada uma dispara uma automação.</p>
+      ${(S.config.iceBreakers = S.config.iceBreakers || []).map((x, i) => `<div class="row" style="margin-top:6px;flex-wrap:nowrap"><input class="i" maxlength="80" data-ibq="${i}" value="${esc(x.question || '')}" placeholder="Qual o preço do Apple Watch?"><select class="i" style="width:260px" data-iba="${i}">${autOpts(x.autId)}</select><button class="btn s ghost" data-ibd="${i}">✕</button></div>`).join('') || '<div class="empty">Nenhuma pergunta</div>'}</div>
       <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">🔑 Palavras-chave</h2><button class="btn p right" id="nk">+ Nova palavra-chave</button></div>
       <p class="sm mute">Quando a mensagem do cliente bate com a regra, a automação dispara. Palavras de sistema: <b>SAIR/PARAR</b> descadastra, <b>VOLTAR</b> recadastra.</p>
       <table class="t"><tr><th>Regra</th><th>Palavras</th><th>Automação</th><th>Ativa</th><th></th></tr>
@@ -544,6 +589,12 @@ Pages.basics = {
     $('#bw').onchange = e => { b.welcome = e.target.value || null; persist(); this.render(el); };
     $('#bd').onchange = e => { b.defaultReply = e.target.value || null; persist(); this.render(el); };
     $('#bf').onchange = e => { b.defaultReplyFreq = e.target.value; persist(); };
+    const IB = S.config.iceBreakers;
+    $('#ibadd').onclick = () => { if (IB.length >= 4) return toast('Máximo 4 perguntas'); IB.push({ id: uid('ib'), question: '', autId: '' }); persist(); this.render(el); };
+    $$('[data-ibq]', el).forEach(i => i.oninput = () => { IB[+i.dataset.ibq].question = i.value; persist(); });
+    $$('[data-iba]', el).forEach(i => i.onchange = () => { IB[+i.dataset.iba].autId = i.value; persist(); });
+    $$('[data-ibd]', el).forEach(x => x.onclick = () => { IB.splice(+x.dataset.ibd, 1); persist(); this.render(el); });
+    $('#ibsave').onclick = async () => { if (MODE !== 'server') return toast('Só funciona com o servidor ligado'); await flush(); try { const j = await (await apiFetch('api/ig/icebreakers', { method: 'POST' })).json(); toast(j.ok ? `Pronto! ${j.n} pergunta(s) no Instagram ✅` : 'Erro: ' + j.error); } catch (e) { toast('Erro: ' + e.message); } };
     $$('[data-live]', el).forEach(i => i.onchange = () => { S.config.automations.find(x => x.id === i.dataset.live).status = i.checked ? 'live' : 'draft'; persist(); });
     $$('[data-dk]', el).forEach(x => x.onclick = () => { const { a, t } = kws[+x.dataset.dk]; a.triggers = a.triggers.filter(z => z !== t); persist(); this.render(el); });
     const edit = (k) => {
@@ -749,7 +800,7 @@ const Sim = {
     if (force) {
       p.innerHTML = `<div class="ph"><div class="av" style="width:30px;height:30px;font-size:12px">Z</div><div class="grow"><b>${esc(S.config.settings.botName)}</b><div class="sm" style="opacity:.8">simulador</div></div><button class="btn s ghost" style="color:#fff" id="simskip" title="Pular atrasos">⏩</button><button class="btn s ghost" style="color:#fff" id="simreset" title="Recomeçar como contato novo">↺</button><button class="btn s ghost" style="color:#fff" id="simx">✕</button></div>
         <div class="msgs" id="simmsgs"></div><div class="row" style="padding:8px;gap:6px;flex-wrap:nowrap;border-top:1px solid var(--line)"><input class="i" id="simtxt" placeholder="Digite como se fosse o cliente"><button class="btn p" id="simsend">➤</button></div>`;
-      const send = async t => { t = (t || '').trim(); if (!t) return; $('#simtxt').value = ''; await op({ type: 'incoming', contactId: this.id, channel: 'teste', name: 'Você (teste)', phone: 'teste', text: t }, { silent: true }); this.draw(); refresh(false); };
+      const send = async t => { t = (t || '').trim(); if (!t) return; $('#simtxt').value = ''; let payload; if (/^zf:b:/.test(t)) { payload = t; const id = t.slice(5); let title = ''; const cc = S.runtime.contacts[this.id]; ((cc && cc.messages) || []).forEach(m => { (m.buttons || []).forEach(b => { if (b.id === id) title = b.title; }); (m.cards || []).forEach(cd => (cd.buttons || []).forEach(b => { if (b.id === id) title = b.title; })); }); t = title || t; } await op({ type: 'incoming', contactId: this.id, channel: 'teste', name: 'Você (teste)', phone: 'teste', text: t, payload }, { silent: true }); this.draw(); refresh(false); };
       $('#simsend').onclick = () => send($('#simtxt').value);
       $('#simtxt').onkeydown = e => { if (e.key === 'Enter') send(e.target.value); };
       $('#simx').onclick = () => this.close();

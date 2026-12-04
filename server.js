@@ -61,22 +61,40 @@ async function ig(pathname, body, method = 'POST') {
   if (!r.ok || j.error) throw new Error('Instagram: ' + (j.error ? j.error.message : r.status));
   return j;
 }
+function igBtn(b) {
+  if (b.type === 'url') return { type: 'web_url', url: b.url || 'https://', title: String(b.title).slice(0, 20) };
+  if (b.type === 'call') return { type: 'web_url', url: 'https://wa.me/' + String(b.phone || '').replace(/\D/g, ''), title: String(b.title).slice(0, 20) };
+  return { type: 'postback', title: String(b.title).slice(0, 20), payload: 'zf:b:' + b.id };
+}
 async function igSend(c, m) {
   if (c.igWait) throw new Error('aguardando o cliente responder (regra do Instagram)');
   const recipient = c.igComment ? { comment_id: c.igComment } : { id: c.extId };
-  const flowBtns = (m.buttons || []).filter(b => b.type !== 'url').slice(0, 13);
+  const all = m.buttons || [];
+  const flowBtns = all.filter(b => !b.type || b.type === 'flow').slice(0, 13);
   let message;
-  if (m.media) {
+  if (m.cards && m.cards.length) {
+    message = { attachment: { type: 'template', payload: { template_type: 'generic', elements: m.cards.slice(0, 10).map(cd => {
+      const el = { title: String(cd.title || ' ').slice(0, 80) };
+      if (cd.subtitle) el.subtitle = String(cd.subtitle).slice(0, 80);
+      if (cd.image) el.image_url = cd.image;
+      if (cd.url) el.default_action = { type: 'web_url', url: cd.url };
+      if (cd.buttons && cd.buttons.length) el.buttons = cd.buttons.slice(0, 3).map(igBtn);
+      return el;
+    }) } } };
+  } else if (m.media) {
     const type = { image: 'image', video: 'video', audio: 'audio', file: 'file' }[m.mediaType] || 'image';
     message = { attachment: { type, payload: { url: m.media } } };
+  } else if (all.some(b => b.type === 'url' || b.type === 'call') && all.length <= 3 && m.plain) {
+    // botões de verdade (igual ManyChat): texto + até 3 botões
+    message = { attachment: { type: 'template', payload: { template_type: 'button', text: String(m.plain).slice(0, 640), buttons: all.map(igBtn) } } };
   } else {
     message = { text: String(m.text || '').slice(0, 990) };
-    if (flowBtns.length) message.quick_replies = flowBtns.map(b => ({ content_type: 'text', title: String(b.title).slice(0, 20), payload: String(b.title).slice(0, 900) }));
+    if (flowBtns.length) message.quick_replies = flowBtns.map(b => ({ content_type: 'text', title: String(b.title).slice(0, 20), payload: b.id ? 'zf:b:' + b.id : String(b.title).slice(0, 900) }));
   }
   const j = await ig('/me/messages', { recipient, message });
   if (j.message_id) { igMids.add(j.message_id); if (igMids.size > 5000) igMids.delete(igMids.values().next().value); }
   if (c.igComment) { c.igComment = null; c.igWait = true; } // resposta privada: só 1 mensagem até o cliente responder
-  if (m.media && m.text) await igSend(c, { text: m.text });
+  if (m.media && m.text && !m.cards) await igSend(c, { text: m.text });
 }
 
 const remember = j => { const id = j && j.key && j.key.id; if (id) { sentIds.add(id); if (sentIds.size > 5000) sentIds.delete(sentIds.values().next().value); } };
@@ -86,10 +104,25 @@ const Adapter = {
   onBroadcastDone: () => save(),
   sleep: ms => new Promise(r => setTimeout(r, ms)),
   async igPublicReply(commentId, text) { await ig(`/${commentId}/replies`, { message: text }); },
+  async typing(c, ms) {
+    if (c.channel === 'instagram') { if (!c.igWait && !c.igComment) await ig('/me/messages', { recipient: { id: c.extId }, sender_action: 'typing_on' }); return; }
+    const number = c.jid || c.phone; if (!number) return;
+    await evo('/chat/sendPresence/{i}', { number, presence: 'composing', delay: Math.min(ms, 20000) });
+  },
+  async igFollows(c) { const j = await ig(`/${c.extId}?fields=is_user_follow_business`, null, 'GET'); return !!j.is_user_follow_business; },
   async deliver(c, m) {
     if (c.channel === 'instagram') return igSend(c, m);
     const number = c.jid || c.phone;
     if (!number) throw new Error('contato sem número');
+    if (m.cards && m.cards.length) {
+      const nums = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
+      for (const cd of m.cards) {
+        const cap = [cd.title && '*' + cd.title + '*', cd.subtitle, cd.url && '🔗 ' + cd.url].concat((cd.buttons || []).map(b => b.type === 'url' ? `🔗 ${b.title}: ${b.url}` : b.type === 'call' ? `📞 ${b.title}: ${b.phone}` : `${nums[b.n - 1] || b.n + '.'} ${b.title}`)).filter(Boolean).join('\n');
+        if (cd.image) remember(await evo('/message/sendMedia/{i}', { number, mediatype: 'image', media: cd.image, caption: cap }));
+        else remember(await evo('/message/sendText/{i}', { number, text: cap, delay: 600 }));
+      }
+      return;
+    }
     if (m.media) {
       const mt = m.mediaType === 'file' ? 'document' : m.mediaType;
       if (mt === 'audio') remember(await evo('/message/sendWhatsAppAudio/{i}', { number, audio: m.media }));
@@ -171,7 +204,14 @@ async function onInstagram(body) {
         continue;
       }
       if (msg.is_deleted || ev.read || ev.reaction) continue;
-      let text = (msg.quick_reply && msg.quick_reply.payload) || msg.text || (ev.postback && (ev.postback.title || ev.postback.payload)) || '';
+      const payload = (msg.quick_reply && msg.quick_reply.payload) || (ev.postback && ev.postback.payload) || '';
+      let text = msg.text || (ev.postback && ev.postback.title) || '';
+      if (!text && payload && !/^zf:/.test(payload)) text = payload;
+      if (!text && payload) { const ib = (S.config.iceBreakers || []).find(x => 'zf:ib:' + x.id === payload); text = ib ? ib.question : payload; }
+      const referral = ev.referral || msg.referral || (ev.postback && ev.postback.referral) || null;
+      const storyReply = !!(msg.reply_to && msg.reply_to.story);
+      const storyMention = (msg.attachments || []).some(x => x.type === 'story_mention');
+      if (!text && referral) text = '[veio por ' + (referral.ad_id ? 'anúncio' : 'link') + ']';
       let mediaType = null, media = null;
       const at = (msg.attachments || [])[0];
       if (at) { mediaType = { image: 'image', video: 'video', audio: 'audio', file: 'file', ig_reel: 'video', share: 'image', story_mention: 'image' }[at.type] || null; media = at.payload && at.payload.url; if (!text) text = at.type === 'story_mention' ? '[mencionou você no story]' : '[' + at.type + ']'; }
@@ -179,7 +219,7 @@ async function onInstagram(body) {
       if (!text && !media) continue;
       const known = Object.values(S.runtime.contacts).find(x => x.channel === 'instagram' && x.extId === sid);
       const prof = known ? {} : await igProfile(sid);
-      await run(async () => { await Engine.applyOp(S, { type: 'incoming', channel: 'instagram', extId: sid, name: prof.name || (prof.username ? '@' + prof.username : ''), username: prof.username, text, media, mediaType }, Adapter); save(); });
+      await run(async () => { await Engine.applyOp(S, { type: 'incoming', channel: 'instagram', extId: sid, name: prof.name || (prof.username ? '@' + prof.username : ''), username: prof.username, text, media, mediaType, payload, storyReply, storyMention, adId: referral && referral.ad_id, ref: referral && referral.ref }, Adapter); save(); });
     }
     for (const ch of entry.changes || []) {
       if (ch.field !== 'comments' && ch.field !== 'live_comments') continue;
@@ -309,7 +349,15 @@ http.createServer(async (req, res) => {
       return json(res, 200, out);
     }
     if (p === '/api/info') return json(res, 200, { publicUrl: PUBLIC_URL, igSource: igCreds().source });
-    if (p === '/api/ig/subscribe') { try { await ig('/me/subscribed_apps?subscribed_fields=messages,messaging_postbacks,comments', null, 'POST'); return json(res, 200, { ok: true }); } catch (e) { return json(res, 200, { ok: false, error: e.message }); } }
+    if (p === '/api/ig/subscribe') { try { try { await ig('/me/subscribed_apps?subscribed_fields=messages,messaging_postbacks,messaging_referral,comments,live_comments', null, 'POST'); } catch (e1) { await ig('/me/subscribed_apps?subscribed_fields=messages,messaging_postbacks,comments', null, 'POST'); } return json(res, 200, { ok: true }); } catch (e) { return json(res, 200, { ok: false, error: e.message }); } }
+    if (p === '/api/ig/icebreakers') {
+      const list = (S.config.iceBreakers || []).filter(x => x.question && x.autId).slice(0, 4);
+      try {
+        if (!list.length) await ig('/me/messenger_profile?platform=instagram&fields=' + encodeURIComponent('["ice_breakers"]'), null, 'DELETE');
+        else await ig('/me/messenger_profile', { platform: 'instagram', ice_breakers: [{ locale: 'default', call_to_actions: list.map(x => ({ question: String(x.question).slice(0, 80), payload: 'zf:ib:' + x.id })) }] });
+        return json(res, 200, { ok: true, n: list.length });
+      } catch (e) { return json(res, 200, { ok: false, error: e.message }); }
+    }
     if (p === '/api/evo/test') { try { const j = await evo('/instance/connectionState/{i}', null, 'GET'); return json(res, 200, { ok: true, state: (j.instance && j.instance.state) || JSON.stringify(j) }); } catch (e) { return json(res, 200, { ok: false, error: e.message }); } }
     if (p === '/api/evo/webhook') {
       const { url: hook } = JSON.parse(await readBody(req) || '{}');
