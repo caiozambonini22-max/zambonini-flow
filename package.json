@@ -1,0 +1,9 @@
+{
+  "name": "zambonini-flow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ManyChat próprio da Zambonini Imports (WhatsApp + Instagram)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
