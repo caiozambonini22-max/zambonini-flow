@@ -12,7 +12,8 @@ if [ ! -s senha.txt ]; then
   tr -dc 'A-Za-z0-9' </dev/urandom | head -c 12 > senha.txt
 fi
 docker rm -f zflow >/dev/null 2>&1 || true
-docker run -d --name zflow --restart unless-stopped -p 3000:3000 \
+NET=""; docker network inspect evolution_default >/dev/null 2>&1 && NET="--network evolution_default"
+docker run -d --name zflow --restart unless-stopped $NET -p 127.0.0.1:3000:3000 \
   -v "$D:/app" -w /app -e DATA_FILE=/app/data/data.json -e NO_TUNNEL=1 \
   node:22-alpine node server.js >/dev/null
 sleep 3

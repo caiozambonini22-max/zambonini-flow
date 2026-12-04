@@ -8,6 +8,15 @@ const ago = t => { if (!t) return '—'; const s = (Date.now() - t) / 1000; if (
 const initials = n => String(n || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase();
 
 let S = null, MODE = 'local', saveTimer = null, PAGE = null, INFO = {};
+const QS = new URLSearchParams(location.search);
+const EMBED = QS.get('embed') === '1';
+let KEY = QS.get('k') || (() => { try { return localStorage.getItem('zf_key') || ''; } catch (e) { return ''; } })();
+if (QS.get('k')) { try { localStorage.setItem('zf_key', KEY); } catch (e) { } }
+function apiFetch(u, o = {}) { o.headers = Object.assign({}, o.headers || {}, KEY ? { 'X-ZF-Key': KEY } : {}); return fetch(u, o); }
+function showLogin(msg) {
+  document.body.innerHTML = `<div style="min-height:100vh;display:grid;place-items:center;background:#111827;font:14px system-ui"><form id="lf" style="background:#fff;padding:28px;border-radius:14px;width:320px"><div style="font-weight:800;font-size:18px;margin-bottom:4px">Zambonini Flow</div><div style="color:#6b7280;margin-bottom:14px">${msg || 'Digite a senha do painel'}</div><input id="lp" type="password" placeholder="Senha" style="width:100%;padding:10px;border:1px solid #e5e7eb;border-radius:8px;font:inherit" autofocus><button style="margin-top:12px;width:100%;padding:10px;border:0;border-radius:8px;background:#16a34a;color:#fff;font-weight:700;font:inherit;cursor:pointer">Entrar</button></form></div>`;
+  document.getElementById('lf').onsubmit = e => { e.preventDefault(); KEY = document.getElementById('lp').value; try { localStorage.setItem('zf_key', KEY); } catch (x) { } location.reload(); };
+}
 const BASE = () => INFO.publicUrl || location.origin;
 const LS = 'zflow_state_v1';
 const lsGet = () => { try { return JSON.parse(localStorage.getItem(LS)); } catch (e) { return null; } };
@@ -40,14 +49,14 @@ function persist() {
 }
 async function flush() {
   clearTimeout(saveTimer); saveTimer = null;
-  if (MODE === 'server') { try { await fetch('api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S.config) }); } catch (e) { toast('Falha ao salvar no servidor'); } }
+  if (MODE === 'server') { try { await apiFetch('api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S.config) }); } catch (e) { toast('Falha ao salvar no servidor'); } }
   else lsSet(S);
 }
 async function op(o, opts = {}) {
   let res = {};
   if (MODE === 'server') {
     if (saveTimer) await flush();
-    const r = await fetch('api/op', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
+    const r = await apiFetch('api/op', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
     const j = await r.json(); S.runtime = j.state.runtime; Engine.mergeServerConfig(S.config, j.state.config); res = j.result || {};
   } else {
     res = await Engine.applyOp(S, o, LocalAdapter) || {}; lsSet(S);
@@ -59,7 +68,7 @@ async function op(o, opts = {}) {
 async function loop() {
   try {
     if (MODE === 'server') {
-      const r = await fetch('api/state', { cache: 'no-store' }); const st = await r.json();
+      const r = await apiFetch('api/state', { cache: 'no-store' }); const st = await r.json();
       const before = JSON.stringify(S.runtime).length; S.runtime = st.runtime; Engine.mergeServerConfig(S.config, st.config);
       if (JSON.stringify(S.runtime).length !== before) refresh(false);
     } else {
@@ -139,7 +148,7 @@ function mountRules(el, f, onChange) {
 }
 
 /* ---------- navegação ---------- */
-const NAV = [['dashboard', '📊', 'Início'], ['inbox', '💬', 'Inbox'], ['contacts', '👥', 'Contatos'], ['automations', '⚡', 'Automações'], ['basics', '🧩', 'Básico & Palavras'], ['broadcasts', '📣', 'Transmissões'], ['sequences', '⏱️', 'Sequências'], ['growth', '🌱', 'Crescimento'], ['settings', '⚙️', 'Configurações']];
+const NAV = [['dashboard', '📊', 'Início'], ['inbox', '💬', 'Inbox'], ['instagram', '📸', 'Instagram'], ['contacts', '👥', 'Contatos'], ['automations', '⚡', 'Automações'], ['basics', '🧩', 'Básico & Palavras'], ['broadcasts', '📣', 'Transmissões'], ['sequences', '⏱️', 'Sequências'], ['growth', '🌱', 'Crescimento'], ['settings', '⚙️', 'Configurações']];
 function drawNav(cur) {
   const open = realContacts().filter(c => c.conv && c.conv.status === 'open' && c.conv.unread).length;
   $('#side').innerHTML = `<div class="brand"><i>Z</i><span>${esc(S.config.settings.botName || 'Zambonini Flow')}</span></div>` +
@@ -305,16 +314,18 @@ function openContact(id) {
 }
 
 /* ---------- Inbox ---------- */
-const IB = { sel: null, status: 'open', who: 'all', q: '', note: false };
+const IB = { sel: null, status: 'open', who: 'all', q: '', note: false, ch: 'all' };
 Pages.inbox = {
-  render(el) {
+  render(el, arg) {
+    if (arg && ['whatsapp', 'instagram', 'all'].includes(arg)) IB.ch = arg;
     el.innerHTML = `<div class="inbox"><div class="col list"><div style="padding:12px;border-bottom:1px solid var(--line)"><h2 style="margin:0 0 8px">Inbox</h2>
       <div class="row" style="flex-wrap:nowrap"><select class="i" id="ist">${opt('open', 'Abertas', IB.status)}${opt('closed', 'Fechadas', IB.status)}${opt('all', 'Todas', IB.status)}</select><select class="i" id="iwho">${opt('all', 'Todos', IB.who)}${opt('me', 'Minhas', IB.who)}${opt('none', 'Não atribuídas', IB.who)}${S.config.team.map(m => opt(m.id, esc(m.name), IB.who)).join('')}</select></div>
-      <input class="i" style="margin-top:6px" id="iq" placeholder="Buscar" value="${esc(IB.q)}"></div><div id="ilist" style="overflow:auto;flex:1"></div></div>
+      <div class="row" style="margin-top:6px;flex-wrap:nowrap"><select class="i" id="ich">${opt('all', 'Todos os canais', IB.ch)}${opt('whatsapp', '● WhatsApp', IB.ch)}${opt('instagram', '◎ Instagram', IB.ch)}</select></div><input class="i" style="margin-top:6px" id="iq" placeholder="Buscar" value="${esc(IB.q)}"></div><div id="ilist" style="overflow:auto;flex:1"></div></div>
       <div class="col" id="ichat"></div><div class="col side" id="iside" style="overflow:auto"></div></div>`;
     $('#ist').onchange = e => { IB.status = e.target.value; this.list(); };
     $('#iwho').onchange = e => { IB.who = e.target.value; this.list(); };
     $('#iq').oninput = e => { IB.q = e.target.value; this.list(); };
+    $('#ich').onchange = e => { IB.ch = e.target.value; this.list(); };
     this.list(); this.chat(true); this.side();
   },
   refresh() { if (!$('#ilist')) return; this.list(); this.chat(false); if (!$('#iside').contains(document.activeElement)) this.side(); },
@@ -322,7 +333,8 @@ Pages.inbox = {
     const me = S.config.team[0] && S.config.team[0].id; const q = Engine.norm(IB.q);
     return realContacts().filter(c => (c.messages || []).length && (IB.status === 'all' || (c.conv && c.conv.status) === IB.status || (IB.status === 'closed' && !(c.conv && c.conv.status)))
       && (IB.who === 'all' || (IB.who === 'none' ? !(c.conv && c.conv.assignee) : IB.who === 'me' ? c.conv && c.conv.assignee === me : c.conv && c.conv.assignee === IB.who))
-      && (!q || Engine.norm(c.name + c.phone).includes(q))).sort((a, b) => ((b.conv || {}).lastAt || 0) - ((a.conv || {}).lastAt || 0));
+      && (IB.ch === 'all' || c.channel === IB.ch)
+      && (!q || Engine.norm(c.name + c.phone + (c.username || '')).includes(q))).sort((a, b) => ((b.conv || {}).lastAt || 0) - ((a.conv || {}).lastAt || 0));
   },
   list() {
     const l = this.convs();
@@ -386,6 +398,37 @@ function msgsHTML(ms, clickable) {
     return `<div class="bub ${m.dir}">${media}${esc(text)}${btns}<div class="meta">${m.dir === 'note' ? '📝 ' + esc(m.by || '') + ' · ' : m.dir === 'out' ? esc(m.by || '') + ' · ' : ''}${new Date(m.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${m.error ? ' ⚠️ ' + esc(m.error) : ''}</div></div>`;
   }).join('');
 }
+
+/* ---------- Instagram: métricas ---------- */
+const IGP = { data: null, loading: false, days: 30 };
+const nfmt = n => n == null ? '—' : Number(n).toLocaleString('pt-BR');
+Pages.instagram = {
+  render(el) {
+    if (MODE !== 'server') { el.innerHTML = '<div class="page"><h1>Instagram</h1><div class="empty card">As métricas aparecem quando o painel está rodando no servidor.</div></div>'; return; }
+    const d = IGP.data;
+    if (!d && !IGP.loading) this.load(false);
+    const p = (d && d.profile) || {}, t = (d && d.totals) || {}, f = (d && d.flow) || {};
+    const rd = (d && d.reachDaily) || [], mx = Math.max(1, ...rd.map(x => x.value || 0));
+    const med = (d && d.media) || [];
+    el.innerHTML = `<div class="page"><div class="row"><div class="row" style="gap:12px">${p.profile_picture_url ? `<img src="${esc(p.profile_picture_url)}" style="width:52px;height:52px;border-radius:50%">` : ''}<div><h1 style="margin:0">@${esc(p.username || 'instagram')}</h1><div class="sub" style="margin:0">${esc(p.name || '')} · últimos ${IGP.days} dias${d ? ' · atualizado ' + ago(d.at) : ''}</div></div></div>
+      <div class="right row"><select class="i" id="igd" style="width:auto">${[7, 14, 30, 90].map(n => opt(String(n), n + ' dias', String(IGP.days))).join('')}</select><button class="btn" id="igr">${IGP.loading ? 'Carregando…' : '↻ Atualizar'}</button><a class="btn" href="#/automations">⚡ Automações</a><a class="btn" href="#/inbox/instagram">💭 Direct</a></div></div>
+      <div class="grid g4" style="margin-top:14px">${[['Seguidores', p.followers_count], ['Novos seguidores', t.follows], ['Deixaram de seguir', t.unfollows], ['Alcance', t.reach], ['Visualizações', t.views], ['Visitas ao perfil', t.profile_views], ['Contas engajadas', t.accounts_engaged], ['Interações', t.total_interactions], ['Cliques no link', t.website_clicks], ['Publicações', p.media_count]].map(k => `<div class="card kpi"><div class="l">${k[0]}</div><div class="n">${nfmt(k[1])}</div></div>`).join('')}</div>
+      <div class="grid g2" style="margin-top:14px">
+        <div class="card"><h2>Alcance por dia</h2>${rd.length ? `<svg viewBox="0 0 ${rd.length * 14} 130" width="100%" preserveAspectRatio="none" style="height:150px">${rd.map((x, i) => `<rect x="${i * 14 + 2}" y="${120 - (x.value || 0) / mx * 110}" width="10" height="${Math.max(1, (x.value || 0) / mx * 110)}" rx="2" fill="#d6249f"><title>${new Date(x.end_time).toLocaleDateString('pt-BR')}: ${nfmt(x.value)}</title></rect>`).join('')}</svg>` : '<div class="mute">Sem dados</div>'}</div>
+        <div class="card"><h2>Hoje no bot (Zambonini Flow)</h2><div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">${[['Mensagens no direct', f.dmsHoje], ['Comentários captados', f.comentariosHoje], ['Respostas do bot', f.respondidosBot], ['Contatos novos', f.novosHoje], ['Contatos do Instagram', f.contatos], ['Automações de comentário ativas', f.automacoesIg]].map(k => `<div><div class="sm mute">${k[0]}</div><div class="b" style="font-size:20px">${nfmt(k[1])}</div></div>`).join('')}</div></div>
+      </div>
+      <div class="card" style="margin-top:14px"><h2>Últimas publicações</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${med.map(m => { const i = m.insights || {}; return `<a href="${esc(m.permalink)}" target="_blank" style="text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:10px;overflow:hidden;display:block"><div style="aspect-ratio:1;background:#f3f4f6 center/cover url('${esc(m.thumbnail_url || m.media_url || '')}')"></div><div style="padding:8px" class="sm"><div class="mute">${new Date(m.timestamp).toLocaleDateString('pt-BR')} · ${esc(m.media_product_type === 'REELS' ? 'Reels' : m.media_type === 'CAROUSEL_ALBUM' ? 'Carrossel' : m.media_type === 'VIDEO' ? 'Vídeo' : 'Foto')}</div><div>❤️ ${nfmt(m.like_count)} · 💬 ${nfmt(m.comments_count)}</div>${m.insights ? `<div>👁 ${nfmt(i.views)} · 📣 ${nfmt(i.reach)}</div><div>🔖 ${nfmt(i.saved)} · ↗ ${nfmt(i.shares)}</div>` : ''}</div></a>`; }).join('') || '<div class="mute">Sem publicações</div>'}</div></div>
+      ${d && d.errors && d.errors.length ? `<div class="card" style="margin-top:14px;background:#fffbeb"><b>Algumas métricas não vieram:</b><div class="sm mono">${d.errors.map(esc).join('<br>')}</div><div class="sm mute" style="margin-top:6px">Se aparecer erro de permissão, gere um token novo no app ZamboniniStories (ele inclui a permissão de insights) e cole em Configurações → Instagram.</div></div>` : ''}
+    </div>`;
+    $('#igr').onclick = () => this.load(true);
+    $('#igd').onchange = e => { IGP.days = +e.target.value; this.load(true); };
+  },
+  async load(force) {
+    IGP.loading = true; if (PAGE.name === 'instagram') this.render($('#main'));
+    try { IGP.data = await (await apiFetch('api/ig/insights?days=' + IGP.days + (force ? '&force=1' : ''))).json(); } catch (e) { toast('Erro ao buscar métricas'); }
+    IGP.loading = false; if (PAGE.name === 'instagram') this.render($('#main'));
+  }
+};
 
 /* ---------- Automações (lista) ---------- */
 const AF = { folder: '' };
@@ -666,12 +709,12 @@ Pages.settings = {
     if (t === 'canned') { $('#nc').onclick = () => { S.config.canned.push({ id: uid('c'), short: 'atalho', text: '' }); persist(); this.render(el); }; $$('[data-dc]', root).forEach(b => b.onclick = () => { S.config.canned.splice(+b.dataset.dc, 1); persist(); this.render(el); }); }
     if (t === 'logs') $('#clog').onclick = () => op({ type: 'clear_log' });
     if (t === 'whats' && MODE === 'server') {
-      $('#evotest').onclick = async () => { await flush(); const r = await (await fetch('api/evo/test', { method: 'POST' })).json(); $('#evores').innerHTML = r.ok ? '<span class="chip g">Conectado: ' + esc(r.state) + '</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
-      $('#evohook').onclick = async () => { await flush(); const r = await (await fetch('api/evo/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: BASE() + '/webhook/evolution' }) })).json(); $('#evores').innerHTML = r.ok ? '<span class="chip g">Webhook configurado</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
+      $('#evotest').onclick = async () => { await flush(); const r = await (await apiFetch('api/evo/test', { method: 'POST' })).json(); $('#evores').innerHTML = r.ok ? '<span class="chip g">Conectado: ' + esc(r.state) + '</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
+      $('#evohook').onclick = async () => { await flush(); const r = await (await apiFetch('api/evo/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: BASE() + '/webhook/evolution' }) })).json(); $('#evores').innerHTML = r.ok ? '<span class="chip g">Webhook configurado</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
     }
     if (t === 'insta' && MODE === 'server') {
-      $('#igtest').onclick = async () => { await flush(); const r = await (await fetch('api/ig/test', { method: 'POST' })).json(); $('#igres').innerHTML = r.ok ? '<span class="chip g">Conectado: ' + esc(r.state) + '</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
-      $('#igsub').onclick = async () => { await flush(); const r = await (await fetch('api/ig/subscribe', { method: 'POST' })).json(); $('#igres').innerHTML = r.ok ? '<span class="chip g">Eventos assinados</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
+      $('#igtest').onclick = async () => { await flush(); const r = await (await apiFetch('api/ig/test', { method: 'POST' })).json(); $('#igres').innerHTML = r.ok ? '<span class="chip g">Conectado: ' + esc(r.state) + '</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
+      $('#igsub').onclick = async () => { await flush(); const r = await (await apiFetch('api/ig/subscribe', { method: 'POST' })).json(); $('#igres').innerHTML = r.ok ? '<span class="chip g">Eventos assinados</span>' : '<span class="chip r">' + esc(r.error) + '</span>'; };
     }
     if (t === 'backup') {
       $('#bexp').onclick = async () => { await flush(); download('zambonini-flow-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(S, null, 1), 'application/json'); };
@@ -682,7 +725,7 @@ Pages.settings = {
 };
 async function replaceAll(d) {
   S = d;
-  if (MODE === 'server') await fetch('api/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) }); else lsSet(S);
+  if (MODE === 'server') await apiFetch('api/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) }); else lsSet(S);
   route();
 }
 
@@ -722,13 +765,14 @@ const Sim = {
 
 /* ---------- boot ---------- */
 async function boot() {
-  try { const r = await fetch('api/state', { cache: 'no-store' }); if (r.ok && (r.headers.get('content-type') || '').includes('json')) { S = await r.json(); MODE = 'server'; } } catch (e) { }
-  if (MODE === 'server') { try { INFO = await (await fetch('api/info')).json(); } catch (e) { } setInterval(async () => { try { INFO = await (await fetch('api/info')).json(); } catch (e) { } }, 15000); }
+  try { const r = await apiFetch('api/state', { cache: 'no-store' }); if (r.status === 401) { showLogin(KEY ? 'Senha incorreta, tente de novo' : ''); return; } if (r.ok && (r.headers.get('content-type') || '').includes('json')) { S = await r.json(); MODE = 'server'; } } catch (e) { }
+  if (MODE === 'server') { try { INFO = await (await apiFetch('api/info')).json(); } catch (e) { } setInterval(async () => { try { INFO = await (await apiFetch('api/info')).json(); } catch (e) { } }, 15000); }
   if (!S) { S = lsGet() || Engine.newState(); }
   const d = Engine.newState();
   for (const k of Object.keys(d.config)) if (S.config[k] == null) S.config[k] = d.config[k];
   for (const k of Object.keys(d.config.settings)) if (S.config.settings[k] == null) S.config.settings[k] = d.config.settings[k];
   for (const k of Object.keys(d.runtime)) if (S.runtime[k] == null) S.runtime[k] = d.runtime[k];
+  if (EMBED) { document.getElementById('side').style.display = 'none'; document.body.classList.add('embed'); }
   window.addEventListener('hashchange', route);
   window.addEventListener('beforeunload', () => { if (saveTimer) flush(); });
   route();

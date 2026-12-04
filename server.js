@@ -50,6 +50,7 @@ async function evo(pathname, body, method = 'POST') {
 }
 /* ---------- Instagram (API oficial da Meta) ---------- */
 const igMids = new Set();
+let IGCACHE = { at: 0, data: null };
 async function ig(pathname, body, method = 'POST') {
   const st = S.config.settings; const cr = igCreds();
   if (!cr.token) throw new Error('Instagram sem token (nem no painel, nem no postador de stories)');
@@ -196,6 +197,8 @@ function readBody(req) { return new Promise((res, rej) => { let b = ''; req.on('
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
 function authed(req) {
   if (!PASS) return true;
+  const k = req.headers['x-zf-key'];
+  if (k && k.length === PASS.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(PASS))) return true;
   const h = req.headers.authorization || ''; if (!h.startsWith('Basic ')) return false;
   const [u, p] = Buffer.from(h.slice(6), 'base64').toString().split(':');
   return u === USER && p === PASS;
@@ -232,7 +235,8 @@ http.createServer(async (req, res) => {
       onInstagram(JSON.parse(raw || '{}')).catch(e => console.error('instagram', e));
       return;
     }
-    if (!authed(req)) { res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Zambonini Flow"' }); return res.end('Login necessário'); }
+    { const f0 = p === '/' ? 'index.html' : p.slice(1); if (PUBLIC.has(f0)) { res.writeHead(200, { 'Content-Type': MIME[path.extname(f0)] || 'text/plain', 'Cache-Control': 'no-cache' }); return fs.createReadStream(path.join(DIR, f0)).pipe(res); } }
+    if (!authed(req)) return json(res, 401, { error: 'login' });
     if (p === '/api/state' && req.method === 'GET') return json(res, 200, S);
     if (p === '/api/state' && req.method === 'PUT') { const d = JSON.parse(await readBody(req)); await run(() => { S = d; save(); }); return json(res, 200, { ok: true }); }
     if (p === '/api/config' && req.method === 'PUT') {
@@ -256,6 +260,53 @@ http.createServer(async (req, res) => {
         try { await ig('/me/media?limit=1&fields=id,comments_count', null, 'GET'); } catch (e) { cm = 'erro: ' + e.message; }
         return json(res, 200, { ok: true, state: `@${j.username} · token do ${igCreds().source} · direct: ${dm} · posts: ${cm}` });
       } catch (e) { return json(res, 200, { ok: false, error: e.message + ' (token do ' + igCreds().source + ')' }); }
+    }
+    if (p === '/api/ig/insights') {
+      const force = url.searchParams.get('force') === '1';
+      if (!force && IGCACHE.data && Date.now() - IGCACHE.at < 10 * 60e3) return json(res, 200, IGCACHE.data);
+      const days = Math.min(90, parseInt(url.searchParams.get('days') || '30', 10) || 30);
+      const until = Math.floor(Date.now() / 1000), since = until - days * 86400;
+      const out = { at: Date.now(), days, errors: [] };
+      const tryIg = async (k, fn) => { try { out[k] = await fn(); } catch (e) { out.errors.push(k + ': ' + e.message); } };
+      await tryIg('profile', () => ig('/me?fields=user_id,username,name,profile_picture_url,followers_count,follows_count,media_count', null, 'GET'));
+      await tryIg('totals', async () => {
+        const j = await ig(`/me/insights?metric=reach,views,profile_views,accounts_engaged,total_interactions,website_clicks,follows_and_unfollows&period=day&metric_type=total_value&since=${since}&until=${until}`, null, 'GET');
+        const o = {}; (j.data || []).forEach(m => { o[m.name] = m.total_value ? m.total_value.value : null; if (m.name === 'follows_and_unfollows' && m.total_value && m.total_value.breakdowns) { const r = (m.total_value.breakdowns[0] || {}).results || []; r.forEach(x => { o[(x.dimension_values || [])[0] === 'FOLLOWER' ? 'follows' : 'unfollows'] = x.value; }); } }); return o;
+      });
+      await tryIg('reachDaily', async () => {
+        const s30 = until - Math.min(days, 30) * 86400;
+        const j = await ig(`/me/insights?metric=reach&period=day&since=${s30}&until=${until}`, null, 'GET');
+        return ((j.data || [])[0] || {}).values || [];
+      });
+      await tryIg('followersDaily', async () => {
+        const s30 = until - Math.min(days, 30) * 86400;
+        const j = await ig(`/me/insights?metric=follower_count&period=day&since=${s30}&until=${until}`, null, 'GET');
+        return ((j.data || [])[0] || {}).values || [];
+      });
+      await tryIg('media', async () => {
+        const j = await ig('/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count&limit=12', null, 'GET');
+        const list = j.data || [];
+        await Promise.all(list.map(async m => {
+          try {
+            const mt = m.media_type === 'VIDEO' || m.media_product_type === 'REELS' ? 'reach,views,saved,shares,total_interactions' : 'reach,views,saved,shares,total_interactions';
+            const r = await ig(`/${m.id}/insights?metric=${mt}`, null, 'GET');
+            m.insights = {}; (r.data || []).forEach(x => { m.insights[x.name] = (x.values && x.values[0] && x.values[0].value) ?? (x.total_value && x.total_value.value); });
+          } catch (e) { m.insights = null; }
+        }));
+        return list;
+      });
+      const cs = Object.values(S.runtime.contacts).filter(c => c.channel === 'instagram');
+      const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+      out.flow = {
+        contatos: cs.length,
+        novosHoje: cs.filter(c => c.createdAt >= day0.getTime()).length,
+        dmsHoje: cs.reduce((n, c) => n + (c.messages || []).filter(m => m.dir === 'in' && m.kind !== 'comment' && m.at >= day0.getTime()).length, 0),
+        comentariosHoje: cs.reduce((n, c) => n + (c.messages || []).filter(m => m.kind === 'comment' && m.at >= day0.getTime()).length, 0),
+        respondidosBot: cs.reduce((n, c) => n + (c.messages || []).filter(m => m.dir === 'out' && m.by === 'bot' && m.at >= day0.getTime()).length, 0),
+        automacoesIg: S.config.automations.filter(a => a.status === 'live' && (a.triggers || []).some(t => t.type === 'ig_comment')).length
+      };
+      IGCACHE = { at: Date.now(), data: out };
+      return json(res, 200, out);
     }
     if (p === '/api/info') return json(res, 200, { publicUrl: PUBLIC_URL, igSource: igCreds().source });
     if (p === '/api/ig/subscribe') { try { await ig('/me/subscribed_apps?subscribed_fields=messages,messaging_postbacks,comments', null, 'POST'); return json(res, 200, { ok: true }); } catch (e) { return json(res, 200, { ok: false, error: e.message }); } }
